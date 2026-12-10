@@ -4,14 +4,29 @@
   const STORAGE_KEYS = {
     clientId: "gochuchat.client_id",
     name: "gochuchat.display_name",
+    avatar: "gochuchat.avatar",
+    theme: "gochuchat.theme",
     lastRoom: "gochuchat.last_room",
     installDismissed: "gochuchat.install_dismissed",
     notificationsEnabled: "gochuchat.notifications_enabled",
   };
 
+  const THEMES = [
+    { id: "gochu", label: "Gochu Pop", color: "#120e1c" },
+    { id: "mint", label: "Mint Fizz", color: "#07171b" },
+    { id: "mango", label: "Mango Glow", color: "#19120b" },
+    { id: "berry", label: "Berry Arcade", color: "#110c21" },
+  ];
+
+  const CELEBRATION_EMOJIS = new Set(["🎉", "🥳", "🔥", "🌶️", "❤️", "✨", "🫶"]);
+
   const els = {
+    fxLayer: document.getElementById("fx-layer"),
     lobbyView: document.getElementById("lobby-view"),
     chatView: document.getElementById("chat-view"),
+    lobbyThemeBtn: document.getElementById("lobby-theme-btn"),
+    avatarPicker: document.getElementById("avatar-picker"),
+    selectedAvatarBadge: document.getElementById("selected-avatar-badge"),
     nameInput: document.getElementById("display-name-input"),
     createRoomBtn: document.getElementById("create-room-btn"),
     joinForm: document.getElementById("join-form"),
@@ -27,6 +42,7 @@
     headerRoomCode: document.getElementById("header-room-code"),
     peerStatus: document.getElementById("peer-status"),
     peerStatusText: document.getElementById("peer-status-text"),
+    themeBtn: document.getElementById("theme-btn"),
     shareInviteBtn: document.getElementById("share-invite-btn"),
     notifyBtn: document.getElementById("notify-btn"),
     notifyIconOff: document.getElementById("notify-icon-off"),
@@ -39,6 +55,8 @@
     messagesList: document.getElementById("messages-list"),
     typingIndicator: document.getElementById("typing-indicator"),
     typingText: document.getElementById("typing-text"),
+    emojiToggleBtn: document.getElementById("emoji-toggle-btn"),
+    emojiTray: document.getElementById("emoji-tray"),
     composerForm: document.getElementById("composer-form"),
     messageInput: document.getElementById("message-input"),
     sendBtn: document.getElementById("send-btn"),
@@ -47,7 +65,10 @@
 
   const state = {
     clientId: getOrCreateClientId(),
-    displayName: localStorage.getItem(STORAGE_KEYS.name) || "",
+    nickname: localStorage.getItem(STORAGE_KEYS.name) || "",
+    avatar: localStorage.getItem(STORAGE_KEYS.avatar) || "🌶️",
+    displayName: "",
+    themeId: localStorage.getItem(STORAGE_KEYS.theme) || "gochu",
     roomCode: null,
     eventSource: null,
     lastMessageId: 0,
@@ -101,10 +122,87 @@
 
   function getDisplayName() {
     const raw = els.nameInput.value.trim();
-    const cleaned = raw.replace(/\s+/g, " ").slice(0, 32) || "Guest";
-    state.displayName = cleaned;
+    const cleaned = raw.replace(/\s+/g, " ").slice(0, 28) || "Guest";
+    state.nickname = cleaned;
     localStorage.setItem(STORAGE_KEYS.name, cleaned);
-    return cleaned;
+    state.displayName = `${state.avatar} ${cleaned}`.slice(0, 32);
+    return state.displayName;
+  }
+
+  function applyTheme(themeId, announce = false) {
+    const theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
+    state.themeId = theme.id;
+    document.documentElement.setAttribute("data-theme", theme.id);
+    localStorage.setItem(STORAGE_KEYS.theme, theme.id);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", theme.color);
+    }
+    const labelEl = els.lobbyThemeBtn?.querySelector(".theme-name");
+    if (labelEl) {
+      labelEl.textContent = theme.label;
+    }
+    if (announce) {
+      showToast(`Vibe: ${theme.label}`);
+    }
+  }
+
+  function cycleTheme() {
+    const idx = THEMES.findIndex((t) => t.id === state.themeId);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    applyTheme(next.id, true);
+  }
+
+  function selectAvatar(avatar) {
+    state.avatar = avatar || "🌶️";
+    localStorage.setItem(STORAGE_KEYS.avatar, state.avatar);
+    if (els.selectedAvatarBadge) {
+      els.selectedAvatarBadge.textContent = state.avatar;
+    }
+    if (els.avatarPicker) {
+      els.avatarPicker.querySelectorAll(".avatar-opt").forEach((btn) => {
+        btn.classList.toggle("selected", btn.dataset.avatar === state.avatar);
+      });
+    }
+    getDisplayName();
+  }
+
+  function isEmojiOnly(text) {
+    const trimmed = (text || "").trim();
+    if (!trimmed || trimmed.length > 16 || /[A-Za-z0-9]/.test(trimmed)) {
+      return false;
+    }
+    try {
+      const cleaned = trimmed.replace(/\s+/g, "");
+      const emojis = cleaned.match(/\p{Extended_Pictographic}/gu) || [];
+      return emojis.length >= 1 && emojis.length <= 3 && !/[!-/:-@\[-`{-~]/.test(cleaned);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function burstSparkles(originEl, choices = ["✨", "🌶️", "🎉", "💫", "❤️"]) {
+    if (!els.fxLayer) return;
+    const rect = originEl
+      ? originEl.getBoundingClientRect()
+      : { left: window.innerWidth * 0.5, top: window.innerHeight * 0.45, width: 0, height: 0 };
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+
+    for (let i = 0; i < 10; i++) {
+      const dot = document.createElement("span");
+      dot.className = "spark-dot";
+      dot.textContent = choices[i % choices.length];
+      const angle = (Math.PI * 2 * i) / 10 + (Math.random() - 0.5) * 0.4;
+      const dist = 55 + Math.random() * 65;
+      dot.style.left = `${cx}px`;
+      dot.style.top = `${cy}px`;
+      dot.style.setProperty("--dx", `${Math.round(Math.cos(angle) * dist)}px`);
+      dot.style.setProperty("--dy", `${Math.round(Math.sin(angle) * dist - 20)}px`);
+      dot.style.setProperty("--rot", `${Math.round((Math.random() - 0.5) * 240)}deg`);
+      els.fxLayer.appendChild(dot);
+      setTimeout(() => dot.remove(), 950);
+    }
   }
 
   function parseRoomCode(raw) {
@@ -202,6 +300,9 @@
 
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
+    if (isEmojiOnly(msg.body)) {
+      bubble.classList.add("emoji-only");
+    }
     bubble.textContent = msg.body;
     row.appendChild(bubble);
 
@@ -368,6 +469,9 @@
         appendMessage(msg);
         if (isNew && msg.sender_id !== state.clientId) {
           notifyIncomingMessage(msg);
+          if (CELEBRATION_EMOJIS.has((msg.body || "").trim())) {
+            burstSparkles(els.messagesContainer, [msg.body.trim(), "✨", "💫"]);
+          }
         }
       } catch (_) {}
     });
@@ -508,6 +612,7 @@
       unsubscribePush(exitingCode);
     }
     state.roomCode = null;
+    toggleEmojiTray(false);
     localStorage.removeItem(STORAGE_KEYS.lastRoom);
     updateBrowserUrl(null);
     els.connectionBanner.classList.add("hidden");
@@ -529,6 +634,7 @@
         showLobbyError(data.error || "Could not create room.");
         return;
       }
+      burstSparkles(els.createRoomBtn);
       await enterRoom(data.code);
     } catch (_) {
       showLobbyError("Could not reach the server.");
@@ -537,9 +643,9 @@
     }
   }
 
-  async function sendMessage() {
+  async function sendMessage(overrideBody = null) {
     if (!state.roomCode || state.sending) return;
-    const body = els.messageInput.value.trim();
+    const body = (overrideBody !== null ? overrideBody : els.messageInput.value).trim();
     if (!body) return;
 
     state.sending = true;
@@ -561,10 +667,15 @@
         showToast(data.error || "Failed to send");
         return;
       }
-      els.messageInput.value = "";
-      autoResizeInput();
+      if (overrideBody === null) {
+        els.messageInput.value = "";
+        autoResizeInput();
+      }
       if (data.message) {
         appendMessage(data.message);
+        if (CELEBRATION_EMOJIS.has(body)) {
+          burstSparkles(els.sendBtn, [body, "✨", "💫"]);
+        }
       }
     } catch (_) {
       showToast("Network error — try again");
@@ -890,9 +1001,52 @@
     updateNotifyButton();
   }
 
+  function toggleEmojiTray(forceOpen = null) {
+    if (!els.emojiTray || !els.emojiToggleBtn) return;
+    const isHidden = els.emojiTray.classList.contains("hidden");
+    const shouldOpen = forceOpen !== null ? forceOpen : isHidden;
+    els.emojiTray.classList.toggle("hidden", !shouldOpen);
+    els.emojiToggleBtn.classList.toggle("active", shouldOpen);
+  }
+
   function bindEvents() {
-    els.nameInput.value = state.displayName;
+    els.nameInput.value = state.nickname;
     els.nameInput.addEventListener("change", () => getDisplayName());
+
+    if (els.lobbyThemeBtn) {
+      els.lobbyThemeBtn.addEventListener("click", cycleTheme);
+    }
+    if (els.themeBtn) {
+      els.themeBtn.addEventListener("click", cycleTheme);
+    }
+    if (els.avatarPicker) {
+      els.avatarPicker.addEventListener("click", (event) => {
+        const btn = event.target.closest(".avatar-opt");
+        if (btn && btn.dataset.avatar) {
+          selectAvatar(btn.dataset.avatar);
+        }
+      });
+    }
+
+    if (els.emojiToggleBtn) {
+      els.emojiToggleBtn.addEventListener("click", () => toggleEmojiTray());
+    }
+    if (els.emojiTray) {
+      els.emojiTray.addEventListener("click", (event) => {
+        const btn = event.target.closest(".emoji-btn");
+        if (!btn || !btn.dataset.emoji) return;
+        const emoji = btn.dataset.emoji;
+        if (!els.messageInput.value.trim()) {
+          toggleEmojiTray(false);
+          sendMessage(emoji);
+        } else {
+          els.messageInput.value += emoji;
+          autoResizeInput();
+          updateSendButton();
+          els.messageInput.focus();
+        }
+      });
+    }
 
     els.createRoomBtn.addEventListener("click", createNewRoom);
 
@@ -971,6 +1125,8 @@
   }
 
   function init() {
+    applyTheme(state.themeId, false);
+    selectAvatar(state.avatar);
     setupViewportResize();
     setupPWAInstall();
     bindEvents();
