@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: gochuchat
+    runtime: python
+    plan: free
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python3 server.py"
+    healthCheckPath: /healthz
+    envVars:
+      - key: CHAT_DB_PATH
+        value: /tmp/gochuchat.db
+      - key: VAPID_SUBJECT
+        value: "mailto:admin@gochuchat.app"

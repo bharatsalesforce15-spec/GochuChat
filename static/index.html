@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Gochuchat" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Gochuchat — Free 1-on-1 Chat</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- LOBBY VIEW -->
+    <main id="lobby-view" class="lobby-view">
+      <div class="lobby-card">
+        <div class="brand">
+          <img src="/icon-192.png" alt="Gochuchat icon" class="brand-icon" />
+          <div>
+            <h1>Gochuchat</h1>
+            <p class="subtitle">Simple, free 1-on-1 chat. No app store needed.</p>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="display-name-input">Your Name</label>
+          <input
+            id="display-name-input"
+            type="text"
+            maxlength="32"
+            placeholder="e.g. Alex"
+            autocomplete="name"
+          />
+        </div>
+
+        <button id="create-room-btn" class="btn btn-primary btn-full" type="button">
+          Start a New Chat Room
+        </button>
+
+        <div class="divider"><span>or join a friend's room</span></div>
+
+        <form id="join-form" class="join-form" novalidate>
+          <input
+            id="room-code-input"
+            type="text"
+            maxlength="120"
+            placeholder="Enter room code or paste invite link"
+            autocapitalize="characters"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="join-room-btn" class="btn btn-secondary" type="submit">
+            Join
+          </button>
+        </form>
+
+        <p id="lobby-error" class="error-banner hidden" role="alert"></p>
+
+        <div id="install-card" class="install-card">
+          <div class="install-header">
+            <strong>Install as an App (Free)</strong>
+            <button id="dismiss-install-btn" class="icon-btn-subtle" type="button" aria-label="Dismiss">✕</button>
+          </div>
+          <p id="install-instructions" class="install-text">
+            <strong>iPhone (Safari):</strong> Tap <em>Share</em> then <em>Add to Home Screen</em>.<br />
+            <strong>Android (Chrome):</strong> Tap the <em>⋮ menu</em> then <em>Install app</em> or <em>Add to Home screen</em>.
+          </p>
+          <button id="native-install-btn" class="btn btn-outline btn-full hidden" type="button">
+            Install Gochuchat App
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- CHAT VIEW -->
+    <section id="chat-view" class="chat-view hidden" aria-label="Chat room">
+      <header class="chat-header">
+        <button id="leave-room-btn" class="header-btn" type="button" aria-label="Leave room">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Exit</span>
+        </button>
+
+        <div class="header-center">
+          <div class="room-title-row">
+            <button id="copy-code-btn" class="room-pill" type="button" title="Tap to copy room code">
+              <span id="header-room-code">------</span>
+            </button>
+          </div>
+          <div id="peer-status" class="peer-status">
+            <span class="status-dot offline"></span>
+            <span id="peer-status-text">Connecting...</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button id="notify-btn" class="header-icon-btn" type="button" title="Enable notifications" aria-label="Toggle notifications">
+            <svg id="notify-icon-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+            <svg id="notify-icon-on" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </button>
+          <button id="share-invite-btn" class="header-btn header-btn-accent" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+            <span>Invite</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="connection-banner" class="connection-banner hidden">
+        Reconnecting...
+      </div>
+
+      <div id="messages-container" class="messages-container" role="log" aria-live="polite">
+        <div id="waiting-card" class="waiting-card hidden">
+          <p class="waiting-title">Room ready! Invite the other person</p>
+          <p class="waiting-code" id="waiting-room-code">------</p>
+          <p class="waiting-hint">Share this code or tap Invite Link below so they can join from iPhone or Android.</p>
+          <button id="waiting-share-btn" class="btn btn-primary" type="button">
+            Share Invite Link
+          </button>
+        </div>
+        <div id="messages-list" class="messages-list"></div>
+      </div>
+
+      <div id="typing-indicator" class="typing-indicator hidden">
+        <span id="typing-text">Someone is typing...</span>
+      </div>
+
+      <form id="composer-form" class="composer" autocomplete="off">
+        <textarea
+          id="message-input"
+          rows="1"
+          maxlength="2000"
+          placeholder="Message..."
+          aria-label="Message"
+        ></textarea>
+        <button id="send-btn" class="send-btn" type="submit" aria-label="Send message" disabled>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </form>
+    </section>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
