@@ -1,8 +1,8 @@
-const CACHE_NAME = "gochuchat-shell-v4";
+const CACHE_NAME = "gochuchat-shell-v5";
 const SHELL_ASSETS = [
   "/",
-  "/styles.css",
-  "/app.js",
+  "/styles.css?v=5",
+  "/app.js?v=5",
   "/manifest.webmanifest",
   "/icon-192.png",
   "/icon-512.png",

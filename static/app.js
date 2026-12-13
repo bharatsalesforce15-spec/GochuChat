@@ -862,8 +862,17 @@
     } else {
       window.addEventListener("resize", updateViewport);
     }
-    // Prevent accidental pinch-zoom on iOS Safari
+    // Prevent accidental pinch-zoom on iOS Safari & mobile browsers
+    const blockMultiTouch = (e) => {
+      if (e.touches && e.touches.length > 1) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("touchstart", blockMultiTouch, { passive: false });
+    document.addEventListener("touchmove", blockMultiTouch, { passive: false });
     document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+    document.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
+    document.addEventListener("gestureend", (e) => e.preventDefault(), { passive: false });
   }
 
   function setupPWAInstall() {
@@ -898,6 +907,7 @@
         .register("/sw.js")
         .then((reg) => {
           state.swRegistration = reg;
+          reg.update().catch(() => {});
         })
         .catch(() => {});
     }
