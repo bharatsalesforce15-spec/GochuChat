@@ -1,13 +1,13 @@
 {
   "name": "Gochuchat — Simple 1-on-1 Chat",
   "short_name": "Gochuchat",
-  "description": "Free, instant 1-on-1 chat for Android and iOS without app stores.",
+  "description": "Minimal 1-on-1 chat for Android and iOS without app stores.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0b1120",
-  "theme_color": "#0f172a",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
       "src": "/icon-192.png",
