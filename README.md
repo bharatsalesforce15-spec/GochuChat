@@ -1,48 +1,31 @@
 # Gochuchat
 
-A simple, free 1-on-1 chat app that runs on **iOS and Android** as a **Progressive Web App (PWA)** — no Apple App Store or Google Play Store required.
+A minimal black-and-white 1-on-1 chat app for **iOS and Android** as a **Progressive Web App (PWA)** — no Apple App Store or Google Play Store, and no room codes or invite links required.
 
-## Features
+## How It Works
 
-- **1-on-1 rooms (max 2 connected users)** with a short 6-character room code or shareable invite link
-- **Real-time messaging, presence, and typing indicator** via Server-Sent Events (SSE) with automatic reconnect & auto-resume
-- **Notifications**:
-  - In-app chime + OS notifications when a tab/app is in the background
-  - Full **Web Push notifications** (via `pywebpush` + auto-generated VAPID keys) so Android & iPhone (iOS 16.4+ added to Home Screen) can alert you when a message arrives
-- **Recent message history** saved in SQLite
+1. **One-Time Passcode:** Open Gochuchat on each phone, enter your name and the secret passcode **once**.
+   - Set `CHAT_PASSCODE` in Render Environment Variables (recommended so tokens remain valid across free-tier restarts), **or** leave it unset and the first person to open the app creates the secret passcode right on their phone.
+2. **Always Connected:** After entering the passcode once, your phone saves a signed token and goes straight into your shared chat every time you open the app.
+3. **Max 2 Users + Notifications:** Only 2 users can connect at once, with typing indicators, SQLite message history, and optional Web Push / browser notifications.
 
 ---
 
-## Option 1: Run Locally on Your Wi-Fi
+## Run Locally
 
-1. *(Optional for Web Push testing)* Install `pywebpush`:
-   ```bash
-   python3 -m pip install -r requirements.txt
-   ```
-   *(Works without `pywebpush` too — server boots with zero dependencies using browser notifications.)*
-2. Start the server:
-   ```bash
-   python3 server.py
-   ```
-3. Open the printed **Wi-Fi URL** on your iPhone (Safari) and Android (Chrome).
+```bash
+python3 server.py
+```
+
+Optional environment variables:
+- `PORT` (default `8080`)
+- `CHAT_DB_PATH` (default `./data/chat.db`)
+- `CHAT_PASSCODE` (optional fixed passcode; if omitted, first-time setup creates one in-app)
 
 ---
 
-## Option 2: Host 24/7 for Free on Render.com (HTTPS + Web Push)
+## Host Free on Render.com (HTTPS + Web Push)
 
-This repo includes [render.yaml](render.yaml) and [requirements.txt](requirements.txt):
-
-1. Push this repository to GitHub.
-2. Create a free account at [Render](https://render.com) → **New +** → **Blueprint** (or **Web Service**), connect your repo, and select the **Free** plan.
-3. Render installs `pywebpush`, runs `python3 server.py`, and gives you a permanent `https://...onrender.com` URL.
-
----
-
-## Install & Enable Notifications on iPhone & Android
-
-- **iPhone (iOS 16.4+ Safari):**
-  1. Open the Gochuchat HTTPS link in Safari → tap **Share** → **Add to Home Screen**.
-  2. Open **Gochuchat** from your Home Screen → enter a chat → tap the **Bell icon** in the top right and tap **Allow**.
-- **Android (Chrome):**
-  1. Open the Gochuchat HTTPS link → tap **⋮ menu** → **Install app** (or tap **Install Gochuchat App**).
-  2. Enter a chat → tap the **Bell icon** in the top right and tap **Allow**.
+1. Push to GitHub and connect via [Render](https://render.com) → **New +** → **Blueprint** (`render.yaml` included).
+2. In your Render service **Environment**, optionally add `CHAT_PASSCODE` (4+ characters) so your one-time passcode survives Render free-tier restarts.
+3. Open the Render URL on iPhone (Safari → **Share** → **Add to Home Screen**) and Android (Chrome → **Install app**), tap the **Bell** icon to allow notifications, and enter your passcode once.

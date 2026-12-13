@@ -4,38 +4,34 @@
   const STORAGE_KEYS = {
     clientId: "gochuchat.client_id",
     name: "gochuchat.display_name",
-    lastRoom: "gochuchat.last_room",
+    authToken: "gochuchat.auth_token",
     installDismissed: "gochuchat.install_dismissed",
     notificationsEnabled: "gochuchat.notifications_enabled",
   };
 
   const els = {
-    lobbyView: document.getElementById("lobby-view"),
+    authView: document.getElementById("auth-view"),
     chatView: document.getElementById("chat-view"),
+    authForm: document.getElementById("auth-form"),
     nameInput: document.getElementById("display-name-input"),
-    createRoomBtn: document.getElementById("create-room-btn"),
-    joinForm: document.getElementById("join-form"),
-    roomCodeInput: document.getElementById("room-code-input"),
-    joinRoomBtn: document.getElementById("join-room-btn"),
-    lobbyError: document.getElementById("lobby-error"),
+    passcodeLabel: document.getElementById("passcode-label"),
+    passcodeInput: document.getElementById("passcode-input"),
+    passcodeHint: document.getElementById("passcode-hint"),
+    authSubmitBtn: document.getElementById("auth-submit-btn"),
+    authError: document.getElementById("auth-error"),
     installCard: document.getElementById("install-card"),
     dismissInstallBtn: document.getElementById("dismiss-install-btn"),
     nativeInstallBtn: document.getElementById("native-install-btn"),
 
-    leaveRoomBtn: document.getElementById("leave-room-btn"),
-    copyCodeBtn: document.getElementById("copy-code-btn"),
-    headerRoomCode: document.getElementById("header-room-code"),
     peerStatus: document.getElementById("peer-status"),
     peerStatusText: document.getElementById("peer-status-text"),
-    shareInviteBtn: document.getElementById("share-invite-btn"),
     notifyBtn: document.getElementById("notify-btn"),
     notifyIconOff: document.getElementById("notify-icon-off"),
     notifyIconOn: document.getElementById("notify-icon-on"),
+    logoutBtn: document.getElementById("logout-btn"),
     connectionBanner: document.getElementById("connection-banner"),
     messagesContainer: document.getElementById("messages-container"),
-    waitingCard: document.getElementById("waiting-card"),
-    waitingRoomCode: document.getElementById("waiting-room-code"),
-    waitingShareBtn: document.getElementById("waiting-share-btn"),
+    emptyState: document.getElementById("empty-state"),
     messagesList: document.getElementById("messages-list"),
     typingIndicator: document.getElementById("typing-indicator"),
     typingText: document.getElementById("typing-text"),
@@ -48,7 +44,8 @@
   const state = {
     clientId: getOrCreateClientId(),
     displayName: localStorage.getItem(STORAGE_KEYS.name) || "",
-    roomCode: null,
+    authToken: localStorage.getItem(STORAGE_KEYS.authToken) || "",
+    inChat: false,
     eventSource: null,
     lastMessageId: 0,
     renderedIds: new Set(),
@@ -89,55 +86,22 @@
     }, 2200);
   }
 
-  function showLobbyError(msg) {
+  function showAuthError(msg) {
     if (!msg) {
-      els.lobbyError.classList.add("hidden");
-      els.lobbyError.textContent = "";
+      els.authError.classList.add("hidden");
+      els.authError.textContent = "";
       return;
     }
-    els.lobbyError.textContent = msg;
-    els.lobbyError.classList.remove("hidden");
+    els.authError.textContent = msg;
+    els.authError.classList.remove("hidden");
   }
 
   function getDisplayName() {
     const raw = els.nameInput.value.trim();
-    const cleaned = raw.replace(/\s+/g, " ").slice(0, 32) || "Guest";
+    const cleaned = raw.replace(/\s+/g, " ").slice(0, 32) || state.displayName || "Guest";
     state.displayName = cleaned;
     localStorage.setItem(STORAGE_KEYS.name, cleaned);
     return cleaned;
-  }
-
-  function parseRoomCode(raw) {
-    const text = (raw || "").trim();
-    if (!text) return "";
-    // Support pasting full invite URLs like https://host/?room=ABC123
-    try {
-      if (text.includes("://") || text.includes("room=")) {
-        const url = new URL(text, window.location.origin);
-        const param = url.searchParams.get("room");
-        if (param) return param.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-      }
-    } catch (_) {
-      // Fall through to plain code cleanup
-    }
-    return text.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-  }
-
-  function buildInviteUrl(code) {
-    const url = new URL(window.location.href);
-    url.search = `?room=${encodeURIComponent(code)}`;
-    url.hash = "";
-    return url.toString();
-  }
-
-  function updateBrowserUrl(code) {
-    const url = new URL(window.location.href);
-    if (code) {
-      url.searchParams.set("room", code);
-    } else {
-      url.searchParams.delete("room");
-    }
-    window.history.replaceState({}, "", url.toString());
   }
 
   function formatTime(epochSeconds) {
@@ -177,7 +141,7 @@
       state.lastMessageId = msg.id;
     }
 
-    els.waitingCard.classList.add("hidden");
+    els.emptyState.classList.add("hidden");
     const shouldScroll = isNearBottom() || msg.sender_id === state.clientId;
 
     const dateLabel = formatDateLabel(msg.created_at);
@@ -196,7 +160,7 @@
     if (!isOut) {
       const sender = document.createElement("div");
       sender.className = "msg-sender";
-      sender.textContent = msg.sender_name || "Friend";
+      sender.textContent = msg.sender_name || "Partner";
       row.appendChild(sender);
     }
 
@@ -224,10 +188,10 @@
     dot.classList.remove("online", "waiting", "offline");
     if (peer) {
       dot.classList.add("online");
-      els.peerStatusText.textContent = `Chatting with ${peer.name}`;
+      els.peerStatusText.textContent = `${peer.name} • Online`;
     } else if (users.length >= 1) {
       dot.classList.add("waiting");
-      els.peerStatusText.textContent = "Waiting for friend (1/2)";
+      els.peerStatusText.textContent = "Waiting for partner";
     } else {
       dot.classList.add("offline");
       els.peerStatusText.textContent = "Connecting...";
@@ -238,7 +202,7 @@
     if (!data || data.sender_id === state.clientId) return;
     clearTimeout(state.peerTypingTimer);
     if (data.is_typing) {
-      els.typingText.textContent = `${data.sender_name || "Friend"} is typing...`;
+      els.typingText.textContent = `${data.sender_name || "Partner"} is typing...`;
       els.typingIndicator.classList.remove("hidden");
       state.peerTypingTimer = setTimeout(() => {
         els.typingIndicator.classList.add("hidden");
@@ -277,7 +241,7 @@
   function startWatchdog() {
     stopWatchdog();
     state.watchdogTimer = setInterval(() => {
-      if (!state.roomCode || document.visibilityState === "hidden") return;
+      if (!state.inChat || document.visibilityState === "hidden") return;
       if (!navigator.onLine) {
         setConnectionStatus("Offline — waiting for network...", "offline", true);
         return;
@@ -293,43 +257,49 @@
     }, 5000);
   }
 
-  async function syncMissedMessages(code) {
-    if (!code || state.syncInFlight || state.roomCode !== code) return;
+  async function syncMissedMessages() {
+    if (!state.inChat || !state.authToken || state.syncInFlight) return;
     state.syncInFlight = true;
     try {
-      const res = await fetch(
-        `/api/rooms/${encodeURIComponent(code)}?after_id=${state.lastMessageId}`
-      );
-      if (res.status === 404) {
-        leaveRoom("This chat room is no longer available.");
+      const params = new URLSearchParams({
+        client_id: state.clientId,
+        after_id: String(state.lastMessageId),
+      });
+      const res = await fetch(`/api/chat?${params.toString()}`, {
+        headers: { "X-Auth-Token": state.authToken },
+      });
+      if (res.status === 401) {
+        const errData = await res.json().catch(() => ({}));
+        signOut("Enter the one-time passcode to reconnect.", Boolean(errData.needs_setup));
         return;
       }
       if (!res.ok) return;
       const data = await res.json();
-      if (state.roomCode !== code) return;
-      if (Array.isArray(data.messages)) {
+      if (!state.inChat) return;
+      if (Array.isArray(data.messages) && data.messages.length > 0) {
         data.messages.forEach(appendMessage);
+      } else if (state.renderedIds.size === 0) {
+        els.emptyState.classList.remove("hidden");
       }
       if (data.presence) {
         updatePresence(data.presence);
       }
     } catch (_) {
-      // Network still unavailable; watchdog/online event will retry
+      // Network still waking up; watchdog/online event will retry
     } finally {
       state.syncInFlight = false;
     }
   }
 
   function reconnectNow() {
-    if (!state.roomCode) return;
-    const code = state.roomCode;
+    if (!state.inChat || !state.authToken) return;
     if (!navigator.onLine) {
       setConnectionStatus("Offline — waiting for network...", "offline", true);
       return;
     }
     setConnectionStatus("Reconnecting...", "offline", true);
-    syncMissedMessages(code);
-    connectStream(code);
+    syncMissedMessages();
+    connectStream();
   }
 
   function closeStream() {
@@ -339,16 +309,17 @@
     }
   }
 
-  function connectStream(code) {
+  function connectStream() {
     closeStream();
+    if (!state.authToken) return;
     touchStreamHeartbeat();
     const params = new URLSearchParams({
       client_id: state.clientId,
+      token: state.authToken,
       name: state.displayName,
       after_id: String(state.lastMessageId),
     });
-    const url = `/api/rooms/${encodeURIComponent(code)}/events?${params.toString()}`;
-    const es = new EventSource(url);
+    const es = new EventSource(`/api/chat/events?${params.toString()}`);
     state.eventSource = es;
 
     es.onopen = () => {
@@ -388,17 +359,22 @@
       } catch (_) {}
     });
 
+    es.addEventListener("auth_required", () => {
+      signOut("Please enter the passcode to continue.");
+    });
+
     es.addEventListener("room_full", (event) => {
-      let msg = "This 1-on-1 room already has 2 people connected.";
+      let msg = "This 1-on-1 chat already has 2 people connected.";
       try {
         const data = JSON.parse(event.data);
         if (data?.error) msg = data.error;
       } catch (_) {}
-      leaveRoom(msg);
+      setConnectionStatus(msg, "offline", true);
+      closeStream();
     });
 
     es.onerror = () => {
-      if (state.roomCode === code) {
+      if (state.inChat) {
         const text = navigator.onLine
           ? "Reconnecting..."
           : "Offline — waiting for network...";
@@ -407,138 +383,147 @@
     };
   }
 
-  async function enterRoom(rawCode, { autoResume = false } = {}) {
-    const code = parseRoomCode(rawCode);
-    if (!code) {
-      if (!autoResume) {
-        showLobbyError("Please enter a valid room code.");
-      }
-      return;
-    }
-    getDisplayName();
-    showLobbyError("");
-
-    try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
-      const data = await res.json();
-      if (!res.ok) {
-        if (autoResume && res.status === 404) {
-          localStorage.removeItem(STORAGE_KEYS.lastRoom);
-          els.roomCodeInput.value = "";
-          return;
-        }
-        showLobbyError(data.error || "Room not found. Check the code and try again.");
-        return;
-      }
-
-      const users = data.presence?.users || [];
-      const alreadyIn = users.some((u) => u.id === state.clientId);
-      if (!alreadyIn && users.length >= 2) {
-        if (autoResume) {
-          localStorage.removeItem(STORAGE_KEYS.lastRoom);
-        }
-        showLobbyError("This 1-on-1 room already has 2 people connected.");
-        return;
-      }
-
-      state.roomCode = data.code;
-      state.lastMessageId = 0;
-      state.renderedIds.clear();
-      state.lastDateLabel = null;
-      els.messagesList.innerHTML = "";
-      els.typingIndicator.classList.add("hidden");
-
-      localStorage.setItem(STORAGE_KEYS.lastRoom, data.code);
-      updateBrowserUrl(data.code);
-
-      els.headerRoomCode.textContent = data.code;
-      els.waitingRoomCode.textContent = data.code;
-
-      if (Array.isArray(data.messages) && data.messages.length > 0) {
-        els.waitingCard.classList.add("hidden");
-        data.messages.forEach(appendMessage);
-      } else {
-        els.waitingCard.classList.remove("hidden");
-      }
-
-      updatePresence(data.presence);
-
-      els.lobbyView.classList.add("hidden");
-      els.chatView.classList.remove("hidden");
-      scrollToBottom(false);
-
-      connectStream(data.code);
-      startWatchdog();
-      syncPushSubscription(data.code);
-      updateNotifyButton();
-      // Focus input softly on desktop, avoid jarring keyboard popup on mobile join
-      if (window.innerWidth > 680) {
-        els.messageInput.focus();
-      }
-    } catch (_) {
-      if (autoResume) {
-        // Open straight into the resumed chat view and reconnect automatically once online
-        state.roomCode = code;
-        state.lastMessageId = 0;
-        state.renderedIds.clear();
-        state.lastDateLabel = null;
-        els.messagesList.innerHTML = "";
-        els.headerRoomCode.textContent = code;
-        els.waitingRoomCode.textContent = code;
-        els.lobbyView.classList.add("hidden");
-        els.chatView.classList.remove("hidden");
-        setConnectionStatus(
-          navigator.onLine ? "Reconnecting..." : "Offline — waiting for network...",
-          "offline",
-          true
-        );
-        startWatchdog();
-        return;
-      }
-      showLobbyError("Could not reach the server. Check your connection.");
+  function updatePasscodePrompt(needsSetup) {
+    if (needsSetup) {
+      els.passcodeLabel.textContent = "Create One-Time Passcode";
+      els.passcodeInput.placeholder = "Choose a secret code (4+ chars)";
+      els.passcodeHint.textContent =
+        "First-time setup: create a secret code once and share it with your partner.";
+    } else {
+      els.passcodeLabel.textContent = "One-Time Passcode";
+      els.passcodeInput.placeholder = "Enter secret passcode";
+      els.passcodeHint.textContent =
+        "Enter once on this phone to stay always connected.";
     }
   }
 
-  function leaveRoom(optionalLobbyError = "") {
-    const exitingCode = state.roomCode;
+  async function refreshAuthStatus() {
+    try {
+      const params = new URLSearchParams({
+        client_id: state.clientId,
+        token: state.authToken || "",
+      });
+      const res = await fetch(`/api/auth/status?${params.toString()}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function enterChat() {
+    state.inChat = true;
+    state.lastMessageId = 0;
+    state.renderedIds.clear();
+    state.lastDateLabel = null;
+    els.messagesList.innerHTML = "";
+    els.typingIndicator.classList.add("hidden");
+    els.authView.classList.add("hidden");
+    els.chatView.classList.remove("hidden");
+    updateNotifyButton();
+
+    try {
+      const params = new URLSearchParams({
+        client_id: state.clientId,
+        after_id: "0",
+      });
+      const res = await fetch(`/api/chat?${params.toString()}`, {
+        headers: { "X-Auth-Token": state.authToken },
+      });
+      if (res.status === 401) {
+        const errData = await res.json().catch(() => ({}));
+        signOut("", Boolean(errData.needs_setup));
+        return;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.messages) && data.messages.length > 0) {
+          els.emptyState.classList.add("hidden");
+          data.messages.forEach(appendMessage);
+        } else {
+          els.emptyState.classList.remove("hidden");
+        }
+        updatePresence(data.presence);
+        scrollToBottom(false);
+      }
+    } catch (_) {
+      setConnectionStatus(
+        navigator.onLine ? "Connecting..." : "Offline — waiting for network...",
+        "offline",
+        true
+      );
+    }
+
+    connectStream();
+    startWatchdog();
+    syncPushSubscription();
+    if (window.innerWidth > 680) {
+      els.messageInput.focus();
+    }
+  }
+
+  function signOut(optionalError = "", needsSetup = false) {
     stopWatchdog();
     closeStream();
     sendTyping(false);
-    if (exitingCode) {
-      unsubscribePush(exitingCode);
+    if (state.authToken) {
+      unsubscribePush();
     }
-    state.roomCode = null;
-    localStorage.removeItem(STORAGE_KEYS.lastRoom);
-    updateBrowserUrl(null);
+    state.inChat = false;
+    state.authToken = "";
+    localStorage.removeItem(STORAGE_KEYS.authToken);
     els.connectionBanner.classList.add("hidden");
     els.chatView.classList.add("hidden");
-    els.lobbyView.classList.remove("hidden");
-    if (optionalLobbyError) {
-      showLobbyError(optionalLobbyError);
+    els.authView.classList.remove("hidden");
+    els.passcodeInput.value = "";
+    updatePasscodePrompt(needsSetup);
+    showAuthError(optionalError);
+    if (!needsSetup) {
+      refreshAuthStatus().then((status) => {
+        if (status) updatePasscodePrompt(Boolean(status.needs_setup));
+      });
     }
   }
 
-  async function createNewRoom() {
-    getDisplayName();
-    showLobbyError("");
-    els.createRoomBtn.disabled = true;
+  async function submitAuth(event) {
+    event.preventDefault();
+    const name = getDisplayName();
+    const passcode = els.passcodeInput.value.trim();
+    if (!passcode) {
+      showAuthError("Please enter the passcode.");
+      return;
+    }
+
+    showAuthError("");
+    els.authSubmitBtn.disabled = true;
     try {
-      const res = await fetch("/api/rooms", { method: "POST" });
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: state.clientId,
+          name,
+          passcode,
+        }),
+      });
       const data = await res.json();
-      if (!res.ok || !data.code) {
-        showLobbyError(data.error || "Could not create room.");
+      if (!res.ok || !data.token) {
+        showAuthError(data.error || "Invalid passcode.");
         return;
       }
-      await enterRoom(data.code);
+      state.authToken = data.token;
+      localStorage.setItem(STORAGE_KEYS.authToken, data.token);
+      els.passcodeInput.value = "";
+      await enterChat();
     } catch (_) {
-      showLobbyError("Could not reach the server.");
+      showAuthError("Could not reach the server. Check your connection.");
     } finally {
-      els.createRoomBtn.disabled = false;
+      els.authSubmitBtn.disabled = false;
     }
   }
 
   async function sendMessage() {
-    if (!state.roomCode || state.sending) return;
+    if (!state.inChat || !state.authToken || state.sending) return;
     const body = els.messageInput.value.trim();
     if (!body) return;
 
@@ -547,15 +532,22 @@
     sendTyping(false);
 
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/messages`, {
+      const res = await fetch("/api/chat/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Auth-Token": state.authToken,
+        },
         body: JSON.stringify({
           client_id: state.clientId,
           name: state.displayName,
           body,
         }),
       });
+      if (res.status === 401) {
+        signOut("Session expired. Enter passcode once to reconnect.");
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         showToast(data.error || "Failed to send");
@@ -575,12 +567,15 @@
   }
 
   function sendTyping(isTyping) {
-    if (!state.roomCode) return;
+    if (!state.inChat || !state.authToken) return;
     if (state.isTypingSent === isTyping) return;
     state.isTypingSent = isTyping;
-    fetch(`/api/rooms/${encodeURIComponent(state.roomCode)}/typing`, {
+    fetch("/api/chat/typing", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Auth-Token": state.authToken,
+      },
       body: JSON.stringify({
         client_id: state.clientId,
         name: state.displayName,
@@ -597,35 +592,6 @@
 
   function updateSendButton() {
     els.sendBtn.disabled = !els.messageInput.value.trim() || state.sending;
-  }
-
-  async function copyText(text, label) {
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        showToast(`${label} copied`);
-        return true;
-      }
-    } catch (_) {}
-
-    // Fallback for HTTP LAN testing on mobile browsers
-    const tmp = document.createElement("textarea");
-    tmp.value = text;
-    tmp.setAttribute("readonly", "");
-    tmp.style.position = "fixed";
-    tmp.style.top = "0";
-    tmp.style.left = "0";
-    tmp.style.fontSize = "16px";
-    tmp.style.opacity = "0";
-    document.body.appendChild(tmp);
-    tmp.select();
-    let ok = false;
-    try {
-      ok = document.execCommand("copy");
-    } catch (_) {}
-    document.body.removeChild(tmp);
-    showToast(ok ? `${label} copied` : text);
-    return ok;
   }
 
   function urlBase64ToUint8Array(base64String) {
@@ -656,9 +622,9 @@
       : "Enable notifications";
   }
 
-  async function syncPushSubscription(code) {
+  async function syncPushSubscription() {
     if (
-      !code ||
+      !state.authToken ||
       !state.notificationsEnabled ||
       !("Notification" in window) ||
       Notification.permission !== "granted" ||
@@ -683,22 +649,23 @@
           applicationServerKey: urlBase64ToUint8Array(cfg.public_key),
         });
       }
-      await fetch(`/api/rooms/${encodeURIComponent(code)}/push/subscribe`, {
+      await fetch("/api/chat/push/subscribe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Auth-Token": state.authToken,
+        },
         body: JSON.stringify({
           client_id: state.clientId,
           name: state.displayName,
           subscription: sub.toJSON(),
         }),
       });
-    } catch (_) {
-      // Fallback to foreground/background Notification API alerts when pushManager isn't available
-    }
+    } catch (_) {}
   }
 
-  async function unsubscribePush(code) {
-    if (!code) return;
+  async function unsubscribePush() {
+    if (!state.authToken) return;
     try {
       let endpoint = null;
       if ("serviceWorker" in navigator) {
@@ -708,9 +675,12 @@
           if (sub) endpoint = sub.endpoint;
         }
       }
-      await fetch(`/api/rooms/${encodeURIComponent(code)}/push/unsubscribe`, {
+      await fetch("/api/chat/push/unsubscribe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Auth-Token": state.authToken,
+        },
         body: JSON.stringify({
           client_id: state.clientId,
           endpoint,
@@ -734,7 +704,7 @@
       state.notificationsEnabled = false;
       localStorage.setItem(STORAGE_KEYS.notificationsEnabled, "0");
       updateNotifyButton();
-      if (state.roomCode) unsubscribePush(state.roomCode);
+      unsubscribePush();
       showToast("Notifications muted");
       return;
     }
@@ -752,9 +722,7 @@
       state.notificationsEnabled = true;
       localStorage.setItem(STORAGE_KEYS.notificationsEnabled, "1");
       updateNotifyButton();
-      if (state.roomCode) {
-        await syncPushSubscription(state.roomCode);
-      }
+      await syncPushSubscription();
       showToast("Notifications enabled");
     } catch (_) {
       showToast("Could not enable notifications");
@@ -796,14 +764,14 @@
     if (!isHidden) return;
     if (!("Notification" in window) || Notification.permission !== "granted") return;
 
-    const title = `${msg.sender_name || "Friend"} • Gochuchat`;
+    const title = `${msg.sender_name || "Partner"} • Gochuchat`;
     const options = {
       body: msg.body,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
-      tag: `gochuchat-${state.roomCode || "chat"}`,
+      tag: "gochuchat-direct",
       renotify: true,
-      data: { url: state.roomCode ? `/?room=${state.roomCode}` : "/" },
+      data: { url: "/" },
     };
 
     try {
@@ -820,31 +788,12 @@
     } catch (_) {}
   }
 
-  async function shareInvite() {
-    if (!state.roomCode) return;
-    const url = buildInviteUrl(state.roomCode);
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: "Join my Gochuchat room",
-          text: `Join my private chat room (Code: ${state.roomCode})`,
-          url,
-        });
-        return;
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-      }
-    }
-    await copyText(url, "Invite link");
-  }
-
   function setupViewportResize() {
     const updateViewport = () => {
       const vv = window.visualViewport;
       const h = vv ? vv.height : window.innerHeight;
       document.documentElement.style.setProperty("--app-height", `${h}px`);
 
-      // If an Android phone/PWA is forced into a ~980px desktop viewport, scale rem units to fit phone proportions
       const physMin = Math.min(window.screen?.width || 9999, window.screen?.height || 9999);
       if (navigator.maxTouchPoints > 0 && physMin <= 540 && window.innerWidth >= 680) {
         const scale = Math.min(2.8, Math.max(1, window.innerWidth / physMin));
@@ -856,7 +805,7 @@
       if (window.scrollX !== 0 || window.scrollY !== 0) {
         window.scrollTo(0, 0);
       }
-      if (state.roomCode && isNearBottom()) {
+      if (state.inChat && isNearBottom()) {
         scrollToBottom(false);
       }
     };
@@ -867,7 +816,6 @@
     } else {
       window.addEventListener("resize", updateViewport);
     }
-    // Prevent accidental pinch-zoom on iOS Safari & mobile browsers
     const blockMultiTouch = (e) => {
       if (e.touches && e.touches.length > 1) {
         e.preventDefault();
@@ -931,19 +879,8 @@
     els.nameInput.value = state.displayName;
     els.nameInput.addEventListener("change", () => getDisplayName());
 
-    els.createRoomBtn.addEventListener("click", createNewRoom);
-
-    els.joinForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      enterRoom(els.roomCodeInput.value);
-    });
-
-    els.leaveRoomBtn.addEventListener("click", () => leaveRoom());
-    els.copyCodeBtn.addEventListener("click", () => {
-      if (state.roomCode) copyText(state.roomCode, "Room code");
-    });
-    els.shareInviteBtn.addEventListener("click", shareInvite);
-    els.waitingShareBtn.addEventListener("click", shareInvite);
+    els.authForm.addEventListener("submit", submitAuth);
+    els.logoutBtn.addEventListener("click", () => signOut());
     if (els.notifyBtn) {
       els.notifyBtn.addEventListener("click", toggleNotifications);
     }
@@ -967,63 +904,63 @@
     });
 
     els.messageInput.addEventListener("keydown", (event) => {
-      // Desktop Enter sends; Shift+Enter adds newline; mobile virtual keyboard uses Send button cleanly
       if (event.key === "Enter" && !event.shiftKey && window.innerWidth > 680) {
         event.preventDefault();
         sendMessage();
       }
     });
 
-    // Re-sync cleanly when returning from background or switching Wi-Fi/5G on iOS & Android
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && state.roomCode) {
-        syncMissedMessages(state.roomCode);
+      if (document.visibilityState === "visible" && state.inChat) {
+        syncMissedMessages();
         if (
           !state.eventSource ||
           state.eventSource.readyState === EventSource.CLOSED ||
           Date.now() - state.lastEventAt > 15000
         ) {
-          connectStream(state.roomCode);
+          connectStream();
         }
       }
     });
 
     window.addEventListener("pageshow", () => {
-      if (state.roomCode) {
+      if (state.inChat) {
         reconnectNow();
       }
     });
 
     window.addEventListener("online", () => {
-      if (state.roomCode) {
+      if (state.inChat) {
         reconnectNow();
       }
     });
 
     window.addEventListener("offline", () => {
-      if (state.roomCode) {
+      if (state.inChat) {
         setConnectionStatus("Offline — waiting for network...", "offline", true);
       }
     });
   }
 
-  function init() {
+  async function init() {
     setupViewportResize();
     setupPWAInstall();
     bindEvents();
 
-    const params = new URLSearchParams(window.location.search);
-    const urlRoom = parseRoomCode(params.get("room") || "");
-    if (urlRoom) {
-      els.roomCodeInput.value = urlRoom;
-      enterRoom(urlRoom);
+    // Clean up legacy room-code URL parameter if user had an old bookmark
+    if (window.location.search) {
+      window.history.replaceState({}, "", "/");
+    }
+
+    if (state.authToken) {
+      await enterChat();
       return;
     }
 
-    const savedRoom = parseRoomCode(localStorage.getItem(STORAGE_KEYS.lastRoom) || "");
-    if (savedRoom) {
-      els.roomCodeInput.value = savedRoom;
-      enterRoom(savedRoom, { autoResume: true });
+    els.authView.classList.remove("hidden");
+    const status = await refreshAuthStatus();
+    if (status) {
+      updatePasscodePrompt(Boolean(status.needs_setup));
     }
   }
 

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Gochuchat — Simple 2-user real-time chat server.
+"""Gochuchat — Always-connected 2-user direct chat server.
 
-Serves a mobile-first Progressive Web App (PWA) and exposes a JSON + SSE API
-for room creation, recent message history, real-time message delivery,
-presence, typing indicators, and optional Web Push notifications (via pywebpush).
+Serves a mobile-first Progressive Web App (PWA) with one-time passcode
+authentication, persistent client tokens, recent SQLite history, real-time
+SSE messaging/presence/typing, and optional Web Push notifications.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -22,7 +24,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, urlparse
 
 try:
     from cryptography.hazmat.primitives import serialization as _crypto_serialization
@@ -39,11 +41,12 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DEFAULT_DB_PATH = BASE_DIR / "data" / "chat.db"
 
-ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-ROOM_CODE_RE = re.compile(r"^[A-Z0-9]{4,12}$")
+MAIN_ROOM_CODE = "MAIN"
 MAX_MESSAGE_LENGTH = 2000
 MAX_NAME_LENGTH = 32
-HISTORY_LIMIT = 100
+MIN_PASSCODE_LENGTH = 4
+MAX_PASSCODE_LENGTH = 64
+HISTORY_LIMIT = 150
 MAX_ROOM_PARTICIPANTS = 2
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -52,11 +55,12 @@ mimetypes.add_type("image/svg+xml", ".svg")
 
 
 class ChatStore:
-    """Thread-safe SQLite storage and in-memory SSE hub for 2-user chat rooms."""
+    """Thread-safe SQLite storage, passcode auth, and SSE hub for a 2-user chat."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, env_passcode: str = "") -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._env_passcode = env_passcode.strip()
         self._db_lock = threading.Lock()
         self._hub_lock = threading.Lock()
         # room_code -> dict[client_id, dict]
@@ -122,6 +126,10 @@ class ChatStore:
                         ON push_subscriptions(room_code, client_id);
                     """
                 )
+                conn.execute(
+                    "INSERT OR IGNORE INTO rooms (code, created_at) VALUES (?, ?)",
+                    (MAIN_ROOM_CODE, time.time()),
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -167,43 +175,108 @@ class ChatStore:
                 conn.close()
 
     @staticmethod
-    def normalize_room_code(raw: str) -> str:
-        cleaned = re.sub(r"[^A-Za-z0-9]", "", raw.upper())
-        return cleaned
+    def _derive_hmac_key(passcode: str) -> bytes:
+        return hashlib.sha256(f"gochuchat-auth-v1:{passcode}".encode("utf-8")).digest()
 
-    def create_room(self) -> str:
-        with self._db_lock:
-            conn = self._connect()
-            try:
-                for _ in range(20):
-                    code = "".join(secrets.choice(ROOM_CODE_ALPHABET) for _ in range(6))
-                    existing = conn.execute(
-                        "SELECT 1 FROM rooms WHERE code = ?", (code,)
-                    ).fetchone()
-                    if existing is None:
-                        conn.execute(
-                            "INSERT INTO rooms (code, created_at) VALUES (?, ?)",
-                            (code, time.time()),
-                        )
-                        conn.commit()
-                        return code
-                raise RuntimeError("Failed to allocate unique room code")
-            finally:
-                conn.close()
+    @staticmethod
+    def _hash_passcode(passcode: str, salt_hex: str) -> str:
+        dk = hashlib.pbkdf2_hmac(
+            "sha256",
+            passcode.encode("utf-8"),
+            bytes.fromhex(salt_hex),
+            120_000,
+        )
+        return dk.hex()
 
-    def room_exists(self, code: str) -> bool:
+    def needs_passcode_setup(self) -> bool:
+        if self._env_passcode:
+            return False
         with self._db_lock:
             conn = self._connect()
             try:
                 row = conn.execute(
-                    "SELECT 1 FROM rooms WHERE code = ?", (code,)
+                    "SELECT 1 FROM app_config WHERE key = 'chat_passcode_hash'"
                 ).fetchone()
-                return row is not None
+                return row is None
             finally:
                 conn.close()
 
+    def _get_hmac_key(self) -> bytes | None:
+        if self._env_passcode:
+            return self._derive_hmac_key(self._env_passcode)
+        with self._db_lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT value FROM app_config WHERE key = 'chat_hmac_key'"
+                ).fetchone()
+                return bytes.fromhex(row["value"]) if row else None
+            finally:
+                conn.close()
+
+    def authenticate(self, client_id: str, passcode: str) -> tuple[str | None, str | None]:
+        """Verify (or initialize on first run) the one-time passcode and return a persistent token."""
+        if len(passcode) < MIN_PASSCODE_LENGTH or len(passcode) > MAX_PASSCODE_LENGTH:
+            return None, f"Passcode must be {MIN_PASSCODE_LENGTH}-{MAX_PASSCODE_LENGTH} characters."
+
+        if self._env_passcode:
+            if not hmac.compare_digest(passcode, self._env_passcode):
+                return None, "Incorrect passcode."
+            hmac_key = self._derive_hmac_key(self._env_passcode)
+            return self._sign_client_token(hmac_key, client_id), None
+
+        with self._db_lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    "SELECT key, value FROM app_config WHERE key IN ('chat_passcode_salt', 'chat_passcode_hash', 'chat_hmac_key')"
+                ).fetchall()
+                cfg = {r["key"]: r["value"] for r in rows}
+
+                if "chat_passcode_hash" not in cfg:
+                    salt_hex = secrets.token_hex(16)
+                    pw_hash = self._hash_passcode(passcode, salt_hex)
+                    hmac_key = self._derive_hmac_key(passcode)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO app_config (key, value) VALUES (?, ?)",
+                        ("chat_passcode_salt", salt_hex),
+                    )
+                    conn.execute(
+                        "INSERT OR REPLACE INTO app_config (key, value) VALUES (?, ?)",
+                        ("chat_passcode_hash", pw_hash),
+                    )
+                    conn.execute(
+                        "INSERT OR REPLACE INTO app_config (key, value) VALUES (?, ?)",
+                        ("chat_hmac_key", hmac_key.hex()),
+                    )
+                    conn.commit()
+                    return self._sign_client_token(hmac_key, client_id), None
+
+                expected_hash = cfg["chat_passcode_hash"]
+                actual_hash = self._hash_passcode(passcode, cfg["chat_passcode_salt"])
+                if not hmac.compare_digest(actual_hash, expected_hash):
+                    return None, "Incorrect passcode."
+
+                hmac_key = bytes.fromhex(cfg["chat_hmac_key"])
+                return self._sign_client_token(hmac_key, client_id), None
+            finally:
+                conn.close()
+
+    @staticmethod
+    def _sign_client_token(hmac_key: bytes, client_id: str) -> str:
+        return hmac.new(hmac_key, client_id.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def verify_token(self, client_id: str | None, token: str | None) -> bool:
+        if not client_id or not token:
+            return False
+        hmac_key = self._get_hmac_key()
+        if hmac_key is None:
+            return False
+        expected = self._sign_client_token(hmac_key, client_id)
+        return hmac.compare_digest(expected, token.strip())
+
     def get_messages(
-        self, code: str, after_id: int = 0, limit: int = HISTORY_LIMIT
+        self, after_id: int = 0, limit: int = HISTORY_LIMIT
     ) -> list[dict[str, Any]]:
         with self._db_lock:
             conn = self._connect()
@@ -217,7 +290,7 @@ class ChatStore:
                         ORDER BY id ASC
                         LIMIT ?
                         """,
-                        (code, after_id, limit),
+                        (MAIN_ROOM_CODE, after_id, limit),
                     ).fetchall()
                 else:
                     rows = conn.execute(
@@ -232,14 +305,14 @@ class ChatStore:
                         )
                         ORDER BY id ASC
                         """,
-                        (code, limit),
+                        (MAIN_ROOM_CODE, limit),
                     ).fetchall()
                 return [dict(r) for r in rows]
             finally:
                 conn.close()
 
     def add_message(
-        self, code: str, sender_id: str, sender_name: str, body: str
+        self, sender_id: str, sender_name: str, body: str
     ) -> dict[str, Any]:
         now = time.time()
         with self._db_lock:
@@ -250,7 +323,7 @@ class ChatStore:
                     INSERT INTO messages (room_code, sender_id, sender_name, body, created_at)
                     VALUES (?, ?, ?, ?, ?)
                     """,
-                    (code, sender_id, sender_name, body, now),
+                    (MAIN_ROOM_CODE, sender_id, sender_name, body, now),
                 )
                 msg_id = cursor.lastrowid
                 conn.commit()
@@ -259,23 +332,23 @@ class ChatStore:
 
         message = {
             "id": msg_id,
-            "room_code": code,
+            "room_code": MAIN_ROOM_CODE,
             "sender_id": sender_id,
             "sender_name": sender_name,
             "body": body,
             "created_at": now,
         }
-        self._broadcast(code, "message", message)
+        self._broadcast(MAIN_ROOM_CODE, "message", message)
         if self.push_supported:
             threading.Thread(
                 target=self._dispatch_push_notifications,
-                args=(code, sender_id, sender_name, body),
+                args=(sender_id, sender_name, body),
                 daemon=True,
             ).start()
         return message
 
     def save_push_subscription(
-        self, code: str, client_id: str, subscription: dict[str, Any]
+        self, client_id: str, subscription: dict[str, Any]
     ) -> bool:
         endpoint = subscription.get("endpoint")
         if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
@@ -295,7 +368,7 @@ class ChatStore:
                         subscription_json = excluded.subscription_json,
                         updated_at = excluded.updated_at
                     """,
-                    (code, client_id, endpoint, sub_json, now),
+                    (MAIN_ROOM_CODE, client_id, endpoint, sub_json, now),
                 )
                 conn.commit()
                 return True
@@ -334,7 +407,7 @@ class ChatStore:
                 conn.close()
 
     def _dispatch_push_notifications(
-        self, code: str, sender_id: str, sender_name: str, body: str
+        self, sender_id: str, sender_name: str, body: str
     ) -> None:
         if not self.push_supported or not self.vapid_private_pem:
             return
@@ -347,7 +420,7 @@ class ChatStore:
                     FROM push_subscriptions
                     WHERE room_code = ? AND client_id != ?
                     """,
-                    (code, sender_id),
+                    (MAIN_ROOM_CODE, sender_id),
                 ).fetchall()
             finally:
                 conn.close()
@@ -360,8 +433,7 @@ class ChatStore:
             {
                 "title": f"{sender_name} • Gochuchat",
                 "body": preview,
-                "room_code": code,
-                "url": f"/?room={code}",
+                "url": "/",
             }
         )
         subject = os.environ.get("VAPID_SUBJECT", "mailto:admin@gochuchat.app")
@@ -391,25 +463,24 @@ class ChatStore:
             for cid, entry in subs.items()
         ]
         return {
-            "room_code": code,
             "online_count": len(users),
             "max_users": MAX_ROOM_PARTICIPANTS,
             "users": users,
         }
 
-    def get_presence(self, code: str) -> dict[str, Any]:
+    def get_presence(self) -> dict[str, Any]:
         with self._hub_lock:
-            return self._presence_payload_locked(code)
+            return self._presence_payload_locked(MAIN_ROOM_CODE)
 
     def join_stream(
-        self, code: str, client_id: str, client_name: str
+        self, client_id: str, client_name: str
     ) -> tuple[queue.Queue[tuple[str, dict[str, Any]]] | None, str | None, int]:
-        """Register an SSE subscriber for a room, enforcing the 2-user limit."""
+        """Register an SSE subscriber, enforcing the 2-user limit."""
         q: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue(maxsize=128)
         with self._hub_lock:
-            subs = self._subscribers.setdefault(code, {})
+            subs = self._subscribers.setdefault(MAIN_ROOM_CODE, {})
             if client_id not in subs and len(subs) >= MAX_ROOM_PARTICIPANTS:
-                return None, "This 1-on-1 room already has 2 people connected.", 0
+                return None, "This 1-on-1 chat already has 2 people connected.", 0
 
             generation = (subs[client_id]["generation"] + 1) if client_id in subs else 1
             old_entry = subs.get(client_id)
@@ -424,34 +495,33 @@ class ChatStore:
                 "queue": q,
                 "generation": generation,
             }
-            presence = self._presence_payload_locked(code)
+            presence = self._presence_payload_locked(MAIN_ROOM_CODE)
 
-        self._broadcast(code, "presence", presence, exclude_client_id=client_id)
+        self._broadcast(MAIN_ROOM_CODE, "presence", presence, exclude_client_id=client_id)
         return q, None, generation
 
-    def leave_stream(self, code: str, client_id: str, generation: int) -> None:
+    def leave_stream(self, client_id: str, generation: int) -> None:
         presence: dict[str, Any] | None = None
         with self._hub_lock:
-            subs = self._subscribers.get(code)
+            subs = self._subscribers.get(MAIN_ROOM_CODE)
             if subs and client_id in subs and subs[client_id]["generation"] == generation:
                 del subs[client_id]
                 if not subs:
-                    del self._subscribers[code]
+                    del self._subscribers[MAIN_ROOM_CODE]
                     presence = {
-                        "room_code": code,
                         "online_count": 0,
                         "max_users": MAX_ROOM_PARTICIPANTS,
                         "users": [],
                     }
                 else:
-                    presence = self._presence_payload_locked(code)
+                    presence = self._presence_payload_locked(MAIN_ROOM_CODE)
 
         if presence is not None:
-            self._broadcast(code, "presence", presence)
+            self._broadcast(MAIN_ROOM_CODE, "presence", presence)
 
-    def send_typing(self, code: str, client_id: str, client_name: str, is_typing: bool) -> None:
+    def send_typing(self, client_id: str, client_name: str, is_typing: bool) -> None:
         self._broadcast(
-            code,
+            MAIN_ROOM_CODE,
             "typing",
             {
                 "sender_id": client_id,
@@ -496,7 +566,6 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
     server: ChatHTTPServer
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Keep console output clean and readable
         timestamp = time.strftime("%H:%M:%S")
         print(f"[{timestamp}] {self.address_string()} - {format % args}")
 
@@ -539,6 +608,18 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             return None
         return cleaned
 
+    def _get_token(self, query: dict[str, list[str]] | None = None, payload: dict[str, Any] | None = None) -> str | None:
+        header_token = self.headers.get("X-Auth-Token")
+        if header_token:
+            return header_token.strip()
+        if payload and isinstance(payload.get("token"), str):
+            return payload["token"].strip()
+        if query:
+            vals = query.get("token")
+            if vals and vals[0]:
+                return vals[0].strip()
+        return None
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -558,8 +639,71 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if path.startswith("/api/rooms/"):
-            self._handle_room_get(path, query)
+        if path == "/api/auth/status":
+            client_id = self._clean_client_id(query.get("client_id", [""])[0])
+            token = self._get_token(query=query)
+            needs_setup = self.server.store.needs_passcode_setup()
+            authenticated = (
+                not needs_setup
+                and self.server.store.verify_token(client_id, token)
+            )
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "authenticated": authenticated,
+                    "needs_setup": needs_setup,
+                },
+            )
+            return
+
+        if path == "/api/chat":
+            client_id = self._clean_client_id(query.get("client_id", [""])[0])
+            token = self._get_token(query=query)
+            if not self.server.store.verify_token(client_id, token):
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {
+                        "error": "Passcode required",
+                        "needs_setup": self.server.store.needs_passcode_setup(),
+                    },
+                )
+                return
+
+            try:
+                after_id = int(query.get("after_id", ["0"])[0])
+            except ValueError:
+                after_id = 0
+            messages = self.server.store.get_messages(after_id=max(0, after_id))
+            presence = self.server.store.get_presence()
+            self._send_json(
+                HTTPStatus.OK,
+                {"messages": messages, "presence": presence},
+            )
+            return
+
+        if path == "/api/chat/events":
+            client_id = self._clean_client_id(query.get("client_id", [""])[0])
+            token = self._get_token(query=query)
+            if not client_id or not self.server.store.verify_token(client_id, token):
+                accept = self.headers.get("Accept", "")
+                if "text/event-stream" in accept:
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    frame = f"event: auth_required\ndata: {json.dumps({'error': 'Passcode required'})}\n\n".encode("utf-8")
+                    self.wfile.write(frame)
+                    self.wfile.flush()
+                else:
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Passcode required"})
+                return
+
+            client_name = self._clean_name(query.get("name", ["Guest"])[0])
+            try:
+                after_id = int(query.get("after_id", ["0"])[0])
+            except ValueError:
+                after_id = 0
+            self._stream_events(client_id, client_name, max(0, after_id))
             return
 
         self._serve_static(path)
@@ -568,67 +712,35 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if path == "/api/rooms":
-            code = self.server.store.create_room()
-            self._send_json(HTTPStatus.CREATED, {"code": code})
-            return
-
-        if path.startswith("/api/rooms/"):
-            self._handle_room_post(path)
-            return
-
-        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-
-    def _handle_room_get(self, path: str, query: dict[str, list[str]]) -> None:
-        parts = [p for p in path.split("/") if p]
-        # /api/rooms/{code} or /api/rooms/{code}/events
-        if len(parts) not in (3, 4) or parts[0] != "api" or parts[1] != "rooms":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
-
-        code = ChatStore.normalize_room_code(unquote(parts[2]))
-        if not ROOM_CODE_RE.match(code) or not self.server.store.room_exists(code):
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Room not found"})
-            return
-
-        if len(parts) == 3:
-            try:
-                after_id = int(query.get("after_id", ["0"])[0])
-            except ValueError:
-                after_id = 0
-            messages = self.server.store.get_messages(code, after_id=max(0, after_id))
-            presence = self.server.store.get_presence(code)
-            self._send_json(
-                HTTPStatus.OK,
-                {"code": code, "messages": messages, "presence": presence},
-            )
-            return
-
-        if parts[3] == "events":
-            client_id = self._clean_client_id(query.get("client_id", [""])[0])
+        if path == "/api/auth":
+            payload = self._read_json_body()
+            if payload is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
+                return
+            client_id = self._clean_client_id(payload.get("client_id"))
             if not client_id:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid client_id"})
                 return
-            client_name = self._clean_name(query.get("name", ["Guest"])[0])
-            try:
-                after_id = int(query.get("after_id", ["0"])[0])
-            except ValueError:
-                after_id = 0
-            self._stream_room_events(code, client_id, client_name, max(0, after_id))
+            client_name = self._clean_name(payload.get("name"))
+            raw_passcode = payload.get("passcode")
+            if not isinstance(raw_passcode, str):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Passcode required"})
+                return
+            passcode = raw_passcode.strip()
+            token, err = self.server.store.authenticate(client_id, passcode)
+            if token is None:
+                status = (
+                    HTTPStatus.BAD_REQUEST
+                    if err and "must be" in err
+                    else HTTPStatus.UNAUTHORIZED
+                )
+                self._send_json(status, {"error": err or "Incorrect passcode"})
+                return
+            self._send_json(HTTPStatus.OK, {"token": token, "name": client_name})
             return
 
-        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-
-    def _handle_room_post(self, path: str) -> None:
-        parts = [p for p in path.split("/") if p]
-        # /api/rooms/{code}/messages, /api/rooms/{code}/typing, or /api/rooms/{code}/push/{subscribe|unsubscribe}
-        if len(parts) not in (4, 5) or parts[0] != "api" or parts[1] != "rooms":
+        if not path.startswith("/api/chat/"):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
-
-        code = ChatStore.normalize_room_code(unquote(parts[2]))
-        if not ROOM_CODE_RE.match(code) or not self.server.store.room_exists(code):
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Room not found"})
             return
 
         payload = self._read_json_body()
@@ -637,44 +749,13 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             return
 
         client_id = self._clean_client_id(payload.get("client_id"))
-        if not client_id:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid client_id"})
+        token = self._get_token(payload=payload)
+        if not client_id or not self.server.store.verify_token(client_id, token):
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Passcode required"})
             return
         client_name = self._clean_name(payload.get("name"))
 
-        if len(parts) == 5 and parts[3] == "push":
-            sub_action = parts[4]
-            if sub_action == "subscribe":
-                subscription = payload.get("subscription")
-                if not isinstance(subscription, dict):
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST, {"error": "Valid push subscription required"}
-                    )
-                    return
-                ok = self.server.store.save_push_subscription(code, client_id, subscription)
-                if not ok:
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST, {"error": "Invalid push subscription endpoint"}
-                    )
-                    return
-                self._send_json(HTTPStatus.OK, {"ok": True})
-                return
-            if sub_action == "unsubscribe":
-                endpoint = payload.get("endpoint")
-                self.server.store.delete_push_subscription(
-                    client_id, endpoint if isinstance(endpoint, str) else None
-                )
-                self._send_json(HTTPStatus.OK, {"ok": True})
-                return
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
-
-        if len(parts) != 4:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
-
-        action = parts[3]
-        if action == "messages":
+        if path == "/api/chat/messages":
             raw_body = payload.get("body")
             if not isinstance(raw_body, str):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Message body required"})
@@ -690,22 +771,46 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-            message = self.server.store.add_message(code, client_id, client_name, body)
+            message = self.server.store.add_message(client_id, client_name, body)
             self._send_json(HTTPStatus.CREATED, {"message": message})
             return
 
-        if action == "typing":
+        if path == "/api/chat/typing":
             is_typing = bool(payload.get("is_typing", False))
-            self.server.store.send_typing(code, client_id, client_name, is_typing)
+            self.server.store.send_typing(client_id, client_name, is_typing)
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        if path == "/api/chat/push/subscribe":
+            subscription = payload.get("subscription")
+            if not isinstance(subscription, dict):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Valid push subscription required"}
+                )
+                return
+            ok = self.server.store.save_push_subscription(client_id, subscription)
+            if not ok:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Invalid push subscription endpoint"}
+                )
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        if path == "/api/chat/push/unsubscribe":
+            endpoint = payload.get("endpoint")
+            self.server.store.delete_push_subscription(
+                client_id, endpoint if isinstance(endpoint, str) else None
+            )
             self._send_json(HTTPStatus.OK, {"ok": True})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
-    def _stream_room_events(
-        self, code: str, client_id: str, client_name: str, after_id: int
+    def _stream_events(
+        self, client_id: str, client_name: str, after_id: int
     ) -> None:
-        q, err, generation = self.server.store.join_stream(code, client_id, client_name)
+        q, err, generation = self.server.store.join_stream(client_id, client_name)
         if q is None:
             accept = self.headers.get("Accept", "")
             if "text/event-stream" in accept:
@@ -713,11 +818,11 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
-                frame = f"event: room_full\ndata: {json.dumps({'error': err or 'Room is full'})}\n\n".encode("utf-8")
+                frame = f"event: room_full\ndata: {json.dumps({'error': err or 'Chat is full'})}\n\n".encode("utf-8")
                 self.wfile.write(frame)
                 self.wfile.flush()
             else:
-                self._send_json(HTTPStatus.CONFLICT, {"error": err or "Room is full"})
+                self._send_json(HTTPStatus.CONFLICT, {"error": err or "Chat is full"})
             return
 
         self.send_response(HTTPStatus.OK)
@@ -733,13 +838,12 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            # Flush any missed messages and initial presence right away
             if after_id > 0:
-                missed = self.server.store.get_messages(code, after_id=after_id)
+                missed = self.server.store.get_messages(after_id=after_id)
                 for msg in missed:
                     write_event("message", msg)
 
-            write_event("presence", self.server.store.get_presence(code))
+            write_event("presence", self.server.store.get_presence())
 
             while True:
                 try:
@@ -748,12 +852,11 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
                         break
                     write_event(event_name, data)
                 except queue.Empty:
-                    # Named heartbeat lets mobile clients detect silent carrier/Wi-Fi drops
                     write_event("ping", {"ts": time.time()})
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
-            self.server.store.leave_stream(code, client_id, generation)
+            self.server.store.leave_stream(client_id, generation)
 
     def _serve_static(self, req_path: str) -> None:
         if req_path == "/" or req_path == "":
@@ -769,7 +872,6 @@ class ChatRequestHandler(BaseHTTPRequestHandler):
             return
 
         if not target.is_file():
-            # Fallback to index.html for clean invite URLs if needed
             if "." not in Path(rel_path).name:
                 target = STATIC_DIR / "index.html"
             else:
@@ -812,8 +914,9 @@ def main() -> None:
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8080"))
     db_path = Path(os.environ.get("CHAT_DB_PATH", str(DEFAULT_DB_PATH)))
+    env_passcode = os.environ.get("CHAT_PASSCODE", "")
 
-    store = ChatStore(db_path)
+    store = ChatStore(db_path, env_passcode=env_passcode)
     server = ChatHTTPServer((host, port), store)
 
     lan_ip = get_lan_ip()
@@ -823,6 +926,7 @@ def main() -> None:
     if lan_ip:
         print(f"Wi-Fi URL:   http://{lan_ip}:{port}  (open on iPhone/Android)")
     print(f"Database:    {db_path}")
+    print(f"Passcode:    {'from CHAT_PASSCODE env' if env_passcode.strip() else 'in-app first-run setup'}")
     print(f"Web Push:    {'enabled' if store.push_supported else 'browser alerts only (install pywebpush for closed-app push)'}")
     print("=" * 56)
 
