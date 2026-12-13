@@ -839,15 +839,10 @@
   }
 
   function setupViewportResize() {
-    const shell = document.getElementById("app");
     const updateViewport = () => {
       const vv = window.visualViewport;
       const h = vv ? vv.height : window.innerHeight;
-      const top = vv ? Math.max(0, vv.offsetTop) : 0;
       document.documentElement.style.setProperty("--app-height", `${h}px`);
-      if (shell) {
-        shell.style.top = `${top}px`;
-      }
       if (window.scrollX !== 0 || window.scrollY !== 0) {
         window.scrollTo(0, 0);
       }
