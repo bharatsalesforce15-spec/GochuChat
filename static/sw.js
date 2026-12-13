@@ -1,12 +1,12 @@
-const CACHE_NAME = "gochuchat-shell-v8";
+const CACHE_NAME = "gochuchat-shell-v9";
 const SHELL_ASSETS = [
   "/",
   "/styles.css?v=8",
   "/app.js?v=8",
   "/manifest.webmanifest",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/apple-touch-icon.png",
+  "/icon-192.png?v=9",
+  "/icon-512.png?v=9",
+  "/apple-touch-icon.png?v=9",
 ];
 
 self.addEventListener("install", (event) => {
@@ -79,8 +79,8 @@ self.addEventListener("push", (event) => {
         }
         return self.registration.showNotification(payload.title || "Gochuchat", {
           body: payload.body || "New message",
-          icon: "/icon-192.png",
-          badge: "/icon-192.png",
+          icon: "/icon-192.png?v=9",
+          badge: "/icon-192.png?v=9",
           tag: payload.room_code ? `gochuchat-${payload.room_code}` : "gochuchat",
           renotify: true,
           data: { url: payload.url || "/" },
