@@ -613,6 +613,9 @@
     tmp.value = text;
     tmp.setAttribute("readonly", "");
     tmp.style.position = "fixed";
+    tmp.style.top = "0";
+    tmp.style.left = "0";
+    tmp.style.fontSize = "16px";
     tmp.style.opacity = "0";
     document.body.appendChild(tmp);
     tmp.select();
@@ -836,20 +839,31 @@
   }
 
   function setupViewportResize() {
-    const updateHeight = () => {
-      const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const shell = document.getElementById("app");
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      const h = vv ? vv.height : window.innerHeight;
+      const top = vv ? Math.max(0, vv.offsetTop) : 0;
       document.documentElement.style.setProperty("--app-height", `${h}px`);
+      if (shell) {
+        shell.style.top = `${top}px`;
+      }
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
       if (state.roomCode && isNearBottom()) {
         scrollToBottom(false);
       }
     };
-    updateHeight();
+    updateViewport();
     if (window.visualViewport) {
-      window.visualViewport.addEventListener("resize", updateHeight);
-      window.visualViewport.addEventListener("scroll", updateHeight);
+      window.visualViewport.addEventListener("resize", updateViewport);
+      window.visualViewport.addEventListener("scroll", updateViewport);
     } else {
-      window.addEventListener("resize", updateHeight);
+      window.addEventListener("resize", updateViewport);
     }
+    // Prevent accidental pinch-zoom on iOS Safari
+    document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
   }
 
   function setupPWAInstall() {
