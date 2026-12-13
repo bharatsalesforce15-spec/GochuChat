@@ -843,6 +843,16 @@
       const vv = window.visualViewport;
       const h = vv ? vv.height : window.innerHeight;
       document.documentElement.style.setProperty("--app-height", `${h}px`);
+
+      // If an Android phone/PWA is forced into a ~980px desktop viewport, scale rem units to fit phone proportions
+      const physMin = Math.min(window.screen?.width || 9999, window.screen?.height || 9999);
+      if (navigator.maxTouchPoints > 0 && physMin <= 540 && window.innerWidth >= 680) {
+        const scale = Math.min(2.8, Math.max(1, window.innerWidth / physMin));
+        document.documentElement.style.fontSize = `${(16 * scale).toFixed(2)}px`;
+      } else {
+        document.documentElement.style.fontSize = "16px";
+      }
+
       if (window.scrollX !== 0 || window.scrollY !== 0) {
         window.scrollTo(0, 0);
       }
@@ -898,8 +908,16 @@
     });
 
     if ("serviceWorker" in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (hadController && !reloading) {
+          reloading = true;
+          window.location.reload();
+        }
+      });
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { updateViaCache: "none" })
         .then((reg) => {
           state.swRegistration = reg;
           reg.update().catch(() => {});

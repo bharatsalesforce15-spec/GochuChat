@@ -19,19 +19,28 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html,
+html {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+  overflow: hidden;
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   padding: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
+  touch-action: none;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   overscroll-behavior: none;
-  touch-action: none;
-  -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -48,7 +57,6 @@ button {
 .app-shell {
   position: relative;
   width: 100%;
-  max-width: 560px;
   height: var(--app-height);
   margin: 0 auto;
   display: flex;
@@ -57,7 +65,7 @@ button {
   background: var(--bg);
 }
 
-/* LOBBY — full-screen phone-native layout */
+/* LOBBY — full-bleed phone layout */
 .lobby-view {
   flex: 1;
   width: 100%;
@@ -78,20 +86,20 @@ button {
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  padding: calc(28px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  padding: calc(1.75rem + env(safe-area-inset-top)) 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 32px;
+  gap: 1rem;
+  margin-bottom: 2rem;
 }
 
 .brand-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 0.9rem;
   flex-shrink: 0;
   border: 1px solid var(--border);
 }
@@ -105,20 +113,20 @@ button {
 }
 
 .subtitle {
-  margin: 4px 0 0;
-  font-size: 0.96rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.95rem;
   color: var(--text-muted);
 }
 
 .field-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 18px;
+  gap: 0.5rem;
+  margin-bottom: 1.15rem;
 }
 
 .field-group label {
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -126,13 +134,13 @@ button {
 input[type="text"],
 textarea {
   width: 100%;
-  min-height: 52px;
+  min-height: 3.25rem;
   background: var(--input);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px 16px;
-  font-size: 16px;
+  border-radius: 0.9rem;
+  padding: 0.85rem 1rem;
+  font-size: 1rem;
   font-family: inherit;
   outline: none;
   transition: border-color 0.15s ease;
@@ -150,10 +158,10 @@ textarea:focus {
 
 .btn {
   border: 1px solid transparent;
-  border-radius: 14px;
-  min-height: 52px;
-  padding: 0 20px;
-  font-size: 1.02rem;
+  border-radius: 0.9rem;
+  min-height: 3.25rem;
+  padding: 0 1.25rem;
+  font-size: 1rem;
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
@@ -189,7 +197,7 @@ textarea:focus {
 }
 
 .btn-outline {
-  margin-top: 12px;
+  margin-top: 0.75rem;
   background: transparent;
   color: var(--text);
   border-color: var(--border-strong);
@@ -198,10 +206,10 @@ textarea:focus {
 .divider {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 22px 0;
+  gap: 0.75rem;
+  margin: 1.35rem 0;
   color: var(--text-dim);
-  font-size: 0.86rem;
+  font-size: 0.88rem;
 }
 
 .divider::before,
@@ -214,7 +222,7 @@ textarea:focus {
 
 .join-form {
   display: flex;
-  gap: 10px;
+  gap: 0.6rem;
   width: 100%;
 }
 
@@ -225,13 +233,13 @@ textarea:focus {
 }
 
 .error-banner {
-  margin: 16px 0 0;
-  padding: 12px 14px;
-  border-radius: 12px;
+  margin: 1rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.75rem;
   background: var(--card);
   border: 1px solid var(--text);
   color: var(--text);
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
 .install-card {
@@ -239,8 +247,8 @@ textarea:focus {
   width: 100%;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px 16px;
+  border-radius: 0.9rem;
+  padding: 0.9rem 1rem;
   font-size: 0.88rem;
   color: var(--text-muted);
 }
@@ -251,7 +259,7 @@ textarea:focus {
   justify-content: space-between;
   color: var(--text);
   font-weight: 600;
-  margin-bottom: 6px;
+  margin-bottom: 0.35rem;
 }
 
 .install-text {
@@ -264,8 +272,8 @@ textarea:focus {
   border: none;
   color: var(--text-muted);
   font-size: 1.1rem;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
   cursor: pointer;
 }
 
@@ -286,8 +294,8 @@ textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+  gap: 0.5rem;
+  padding: calc(0.65rem + env(safe-area-inset-top)) 0.75rem 0.65rem;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
@@ -295,10 +303,10 @@ textarea:focus {
 .header-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 42px;
-  padding: 0 10px;
-  border-radius: 12px;
+  gap: 0.25rem;
+  min-height: 2.65rem;
+  padding: 0 0.65rem;
+  border-radius: 0.75rem;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text);
@@ -316,20 +324,20 @@ textarea:focus {
 .header-btn-accent {
   background: var(--input);
   border-color: var(--border);
-  padding: 0 14px;
+  padding: 0 0.9rem;
 }
 
 .header-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.4rem;
   flex-shrink: 0;
 }
 
 .header-icon-btn {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
+  width: 2.65rem;
+  height: 2.65rem;
+  border-radius: 0.75rem;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text-muted);
@@ -352,7 +360,7 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 0.2rem;
 }
 
 .room-pill {
@@ -361,7 +369,7 @@ textarea:focus {
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: 999px;
-  padding: 4px 12px;
+  padding: 0.25rem 0.8rem;
   font-size: 0.85rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -372,7 +380,7 @@ textarea:focus {
 .peer-status {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.35rem;
   font-size: 0.8rem;
   color: var(--text-muted);
   max-width: 100%;
@@ -382,8 +390,8 @@ textarea:focus {
 }
 
 .status-dot {
-  width: 7px;
-  height: 7px;
+  width: 0.45rem;
+  height: 0.45rem;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -404,7 +412,7 @@ textarea:focus {
 .connection-banner {
   flex-shrink: 0;
   text-align: center;
-  padding: 8px 12px;
+  padding: 0.5rem 0.75rem;
   font-size: 0.84rem;
   font-weight: 600;
   background: var(--card);
@@ -421,7 +429,7 @@ textarea:focus {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   overscroll-behavior-y: contain;
-  padding: 16px 14px 12px;
+  padding: 1rem 0.9rem 0.75rem;
   display: flex;
   flex-direction: column;
 }
@@ -429,23 +437,23 @@ textarea:focus {
 .waiting-card {
   margin: auto;
   width: 100%;
-  max-width: 340px;
+  max-width: 22rem;
   text-align: center;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 26px 20px;
+  border-radius: 1.25rem;
+  padding: 1.65rem 1.25rem;
 }
 
 .waiting-title {
-  margin: 0 0 12px;
+  margin: 0 0 0.75rem;
   font-weight: 600;
   font-size: 0.98rem;
   color: var(--text-muted);
 }
 
 .waiting-code {
-  margin: 0 0 20px;
+  margin: 0 0 1.25rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 2rem;
   font-weight: 800;
@@ -456,18 +464,18 @@ textarea:focus {
 .messages-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0.6rem;
   margin-top: auto;
 }
 
 .date-divider {
   align-self: center;
-  margin: 10px 0 4px;
-  padding: 4px 12px;
+  margin: 0.65rem 0 0.25rem;
+  padding: 0.25rem 0.75rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   color: var(--text-dim);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -490,12 +498,12 @@ textarea:focus {
 .msg-sender {
   font-size: 0.78rem;
   color: var(--text-muted);
-  margin: 0 10px 3px;
+  margin: 0 0.6rem 0.2rem;
 }
 
 .msg-bubble {
-  padding: 11px 15px;
-  border-radius: 18px;
+  padding: 0.7rem 0.95rem;
+  border-radius: 1.15rem;
   font-size: 1rem;
   line-height: 1.42;
   white-space: pre-wrap;
@@ -505,32 +513,32 @@ textarea:focus {
 .msg-row.out .msg-bubble {
   background: var(--bubble-out);
   color: var(--bubble-out-text);
-  border-bottom-right-radius: 5px;
+  border-bottom-right-radius: 0.32rem;
 }
 
 .msg-row.in .msg-bubble {
   background: var(--bubble-in);
   color: var(--text);
   border: 1px solid var(--border);
-  border-bottom-left-radius: 5px;
+  border-bottom-left-radius: 0.32rem;
 }
 
 .msg-time {
   font-size: 0.72rem;
   color: var(--text-dim);
-  margin: 4px 8px 0;
+  margin: 0.25rem 0.5rem 0;
 }
 
 .typing-indicator {
   flex-shrink: 0;
-  padding: 2px 14px 8px;
+  padding: 0.15rem 0.9rem 0.5rem;
 }
 
 .typing-bubble {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 13px;
+  gap: 0.5rem;
+  padding: 0.42rem 0.8rem;
   border-radius: 999px;
   background: var(--card);
   border: 1px solid var(--border);
@@ -541,12 +549,12 @@ textarea:focus {
 .typing-dots {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
 }
 
 .typing-dots i {
-  width: 5px;
-  height: 5px;
+  width: 0.32rem;
+  height: 0.32rem;
   border-radius: 50%;
   background: #ffffff;
   display: block;
@@ -575,8 +583,8 @@ textarea:focus {
   width: 100%;
   display: flex;
   align-items: flex-end;
-  gap: 8px;
-  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom));
   background: var(--bg);
   border-top: 1px solid var(--border);
 }
@@ -585,17 +593,17 @@ textarea:focus {
   flex: 1 1 0%;
   width: 0;
   min-width: 0;
-  min-height: 46px;
-  max-height: 120px;
+  min-height: 2.9rem;
+  max-height: 7.5rem;
   resize: none;
-  padding: 11px 16px;
-  border-radius: 23px;
+  padding: 0.7rem 1rem;
+  border-radius: 1.45rem;
   line-height: 1.38;
 }
 
 .send-btn {
-  width: 46px;
-  height: 46px;
+  width: 2.9rem;
+  height: 2.9rem;
   border-radius: 50%;
   border: none;
   flex-shrink: 0;
@@ -620,11 +628,11 @@ textarea:focus {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(80px + env(safe-area-inset-bottom));
+  bottom: calc(5rem + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   background: #ffffff;
   color: #000000;
-  padding: 9px 18px;
+  padding: 0.55rem 1.1rem;
   border-radius: 999px;
   font-size: 0.88rem;
   font-weight: 600;
@@ -632,8 +640,10 @@ textarea:focus {
   pointer-events: none;
 }
 
-@media (min-width: 561px) {
+/* Desktop mouse frame only — touch phones & tablets stay 100% full-bleed */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
   .app-shell {
+    max-width: 560px;
     border-left: 1px solid var(--border);
     border-right: 1px solid var(--border);
   }
